@@ -1,39 +1,139 @@
-const http = require('node:http');
-const fs = require('node:fs/promises');
-const path = require('node:path');
-const PORT = 3045;
-const PUBLIC = path.resolve(__dirname, 'public');
-const MIME = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.svg':'image/svg+xml'};
-function json(res, code, value){res.writeHead(code, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(value));}
-async function bodyJSON(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>65536)throw new Error('Слишком большой запрос');}try{return JSON.parse(raw || '{}');}catch{throw new Error('Некорректный JSON в запросе');}}
-async function staticFile(pathname, res){
-  let decoded;try{decoded=decodeURIComponent(pathname);}catch{return json(res,400,{error:'Некорректный адрес'});}
-  const filepath=path.resolve(PUBLIC,'.'+(decoded==='/'?'/index.html':decoded));
-  if(!filepath.startsWith(PUBLIC+path.sep))return json(res,403,{error:'Доступ запрещён'});
-  const ext=path.extname(filepath);
-  if(!MIME[ext])return json(res,404,{error:'Файл не найден'});
-  try{const bytes=await fs.readFile(filepath);res.writeHead(200,{'Content-Type':MIME[ext],'Cache-Control':'no-store'});res.end(bytes);}catch{json(res,404,{error:'Файл не найден'});}
-}
-const movies=[
- {id:1,title:'Письма с орбиты',genre:'Фантастика',year:2024,rating:8.3,duration:108,sessions:['12:30','18:00'],tags:['космос','приключения']},
- {id:2,title:'Лесной маршрут',genre:'Приключения',year:2025,rating:7.6,duration:96,sessions:['10:20','15:50'],tags:['природа','семья']},
- {id:3,title:'Загадка старой башни',genre:'Детектив',year:2023,rating:8.0,duration:112,sessions:['19:10'],tags:['тайна','расследование']},
- {id:4,title:'Второй сигнал',genre:'Фантастика',year:2026,rating:7.9,duration:104,sessions:['14:40','21:20'],tags:['технологии','драма']},
- {id:5,title:'Карта океана',genre:'Приключения',year:2022,rating:8.1,duration:101,sessions:[],tags:['море','экспедиция']}
+const http = require("http");
+const fs = require("fs/promises");
+const path = require("path");
+
+const PORT = process.env.PORT || 3000;
+const PUBLIC_DIR = path.join(__dirname, "public");
+
+/* ---------- Данные: /api/movies ---------- */
+
+const movies = [
+  {
+    title: "Сигнал",
+    genre: "Фантастика",
+    year: 2014,
+    rating: 6.6,
+    duration: 106,
+    sessions: ["12:30", "17:45", "21:00"],
+    tags: ["драма", "космос"],
+  },
+  {
+    title: "Интерстеллар",
+    genre: "Фантастика",
+    year: 2014,
+    rating: 8.6,
+    duration: 169,
+    sessions: ["10:00", "14:20", "19:30"],
+    tags: ["космос", "драма", "IMAX"],
+  },
+  {
+    title: "Приключения Питера Пэна",
+    genre: "Приключения",
+    year: 2003,
+    rating: 6.9,
+    duration: 113,
+    sessions: ["11:15"],
+    tags: ["семейный", "фэнтези"],
+  },
+  {
+    // фильм без сеансов и тегов — проверка normalizeMovie
+    title: "Пустой сеанс",
+    genre: "Детектив",
+    year: 2021,
+    rating: 7.2,
+    duration: 98,
+    sessions: null,
+    tags: undefined,
+  },
+  {
+    // поля без типов вообще — проверка normalizeMovie
+    title: 12345,
+    genre: null,
+    year: "1999",
+    rating: "8.1",
+    duration: false,
+  },
+  {
+    title: "Приключения Чонгука Романовича",
+    genre: "Приключения, драма, семейное, ужасы",
+    year: 2030,
+    rating: 10.0,
+    duration: 666,
+    sessions: ["12:30", "17:45", "21:00"],
+    tags: ["драма", "лучшее кино"],
+  },
 ];
-async function handleApi(req,res,url){
- if(url.pathname==='/api/movies'&&req.method==='GET'){
-   const list=url.searchParams.get('empty')==='1'?[]:movies;
-   return json(res,200,{data:{movies:list},meta:{total:list.length,updatedAt:'2026-11-19T12:00:00Z'}});
- }
- return json(res,404,{error:'Маршрут API не найден'});
+
+/* ---------- Ответы ---------- */
+
+function sendJson(res, statusCode, payload) {
+  res.writeHead(statusCode, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(payload, null, 2));
 }
-const server=http.createServer(async(req,res)=>{
-  const url=new URL(req.url,'http://localhost');
-  if(url.pathname.startsWith('/api/')){
-    try{await handleApi(req,res,url);}catch(err){json(res,400,{error:err.message||'Ошибка данных'});}return;
+
+function sendText(res, statusCode, message) {
+  res.writeHead(statusCode, { "Content-Type": "text/plain; charset=utf-8" });
+  res.end(message);
+}
+
+/* ---------- Раздача статики ---------- */
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".ico": "image/x-icon",
+};
+
+async function serveStatic(res, pathname) {
+  let relativePath = decodeURIComponent(pathname);
+
+  if (relativePath === "/" || relativePath === "/favicon.ico") {
+    relativePath = "/index.html";
   }
-  if(req.method!=='GET')return json(res,405,{error:'Метод не поддерживается'});
-  await staticFile(url.pathname,res);
+
+  const filePath = path.join(PUBLIC_DIR, path.normalize(relativePath));
+
+  // Не даём выйти за пределы public/
+  if (!filePath.startsWith(PUBLIC_DIR)) {
+    sendText(res, 403, "403 Forbidden");
+    return;
+  }
+
+  try {
+    const content = await fs.readFile(filePath);
+    const ext = path.extname(filePath).toLowerCase();
+    res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
+    res.end(content);
+  } catch {
+    sendText(res, 404, "404 Not Found");
+  }
+}
+
+/* ---------- Сервер ---------- */
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, "http://localhost:" + PORT);
+  console.log(req.method, url.pathname + url.search);
+
+  try {
+    if (url.pathname === "/api/movies") {
+      const empty = url.searchParams.get("empty") === "1";
+      sendJson(res, 200, { movies: empty ? [] : movies });
+      return;
+    }
+
+    await serveStatic(res, url.pathname);
+  } catch (error) {
+    console.error("Ошибка обработки запроса:", error);
+    sendText(res, 500, "500 Internal Server Error");
+  }
 });
-server.listen(PORT,()=>console.log(`Откройте http://localhost:${PORT}`));
+
+server.listen(PORT, () => {
+  console.log("Сервер запущен: http://localhost:" + PORT);
+});
