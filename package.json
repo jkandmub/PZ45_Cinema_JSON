@@ -1,11 +1,14 @@
 {
-  "name": "pz45-cinema-json",
+  "name": "cinema-app",
   "version": "1.0.0",
+  "description": "Учебный проект: киноафиша с загрузкой данных через fetch",
   "private": true,
+  "license": "MIT",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "dev": "node --watch server.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=18"
   }
 }
